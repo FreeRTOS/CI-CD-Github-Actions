@@ -301,6 +301,14 @@ runs:
         ref: ${{ inputs.version_number }}
         add_release: "true"
 
+    - name: Publish GitHub release.
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        VERSION_NUMBER: ${{ inputs.version_number }}
+      run: |
+        gh release edit "$VERSION_NUMBER" --repo "$GITHUB_REPOSITORY" --draft=false
+
     - name: Remove unpublished draft release on failure.
       if: failure()
       shell: bash
@@ -311,13 +319,6 @@ runs:
         if [ "$(gh release view "$VERSION_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
           gh release delete "$VERSION_NUMBER" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
         fi
-
-    - name: Remind to publish the draft release.
-      shell: bash
-      env:
-        VERSION_NUMBER: ${{ inputs.version_number }}
-      run: |
-        echo "::notice::Draft release $VERSION_NUMBER is ready. Review it and publish it manually at https://github.com/$GITHUB_REPOSITORY/releases"
 
     - name: Delete release preparation branch
       if: always()
