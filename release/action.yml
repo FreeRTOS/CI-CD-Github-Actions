@@ -301,13 +301,6 @@ runs:
         ref: ${{ inputs.version_number }}
         add_release: "true"
 
-    - name: Backup Release Asset
-      id: backup_release_asset
-      uses: FreeRTOS/CI-CD-Github-Actions/artifact-backup@main
-      with:
-        artifact_path: ${{ github.event.repository.name }}-${{ inputs.version_number }}.zip
-        release_tag: ${{ inputs.version_number }}
-
     - name: Remove unpublished draft release on failure.
       if: failure()
       shell: bash
