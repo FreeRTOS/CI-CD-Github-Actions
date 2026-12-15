@@ -276,55 +276,24 @@ runs:
       working-directory: ${{ github.event.repository.name }}-repository
       run: |
         git tag "$VERSION_NUMBER" -a -m "$REPO_NAME Library $VERSION_NUMBER"
-        git push origin --tags
+        git push origin "refs/tags/$VERSION_NUMBER"
 
-    - name: Create GitHub release.
-      id: create_release
-      uses: actions/create-release@v1
-      env:
-        GITHUB_TOKEN: ${{ inputs.github_token }}
-      with:
-        tag_name: ${{ inputs.version_number }}
-        release_name: ${{ inputs.version_number }}
-        body: Release ${{ inputs.version_number }} of the ${{ github.event.repository.name }} Library.
-        draft: false
-        prerelease: false
-
-    - name: Upload SBOMs to GitHub release.
+    # The release is created as a draft and all assets are attached before it
+    # is published. Assets cannot be added to a published immutable release.
+    - name: Create draft GitHub release with all assets.
       shell: bash
       env:
-        UPLOAD_URL: ${{ steps.create_release.outputs.upload_url }}
-        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.github_token }}
+        REPO_NAME: ${{ github.event.repository.name }}
+        VERSION_NUMBER: ${{ inputs.version_number }}
       run: |
-        for file in *.spdx*; do
-          if [ -f "$file" ]; then
-            if [[ "$file" == *.spdx.json ]]; then
-              content_type="application/json"
-            elif [[ "$file" == *.spdx.xml ]]; then
-              content_type="application/xml"
-            elif [[ "$file" == *.spdx.yaml ]]; then
-              content_type="application/yaml"
-            else
-              content_type="text/plain"
-            fi
-            
-            curl -X POST \
-              -H "Authorization: token $GITHUB_TOKEN" \
-              -H "Content-Type: $content_type" \
-              --data-binary @"$file" \
-              "${UPLOAD_URL%\{*}?name=$file"
-          fi
-        done
-
-    - name: Upload library archive to GitHub release.
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ inputs.github_token }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: ${{ github.event.repository.name }}-${{ inputs.version_number }}.zip
-        asset_name: ${{ github.event.repository.name }}-${{ inputs.version_number }}.zip
-        asset_content_type: application/zip
+        shopt -s nullglob
+        sboms=(*.spdx*)
+        gh release create "$VERSION_NUMBER" \
+          --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          --title "$VERSION_NUMBER" \
+          --notes "Release $VERSION_NUMBER of the $REPO_NAME Library." \
+          "$REPO_NAME-$VERSION_NUMBER.zip" "${sboms[@]}"
 
     - name: Deploy GitHub pages for release.
       uses: FreeRTOS/CI-CD-Github-Actions/doxygen-generation@main
@@ -332,12 +301,23 @@ runs:
         ref: ${{ inputs.version_number }}
         add_release: "true"
 
-    - name: Backup Release Asset
-      id: backup_release_asset
-      uses: FreeRTOS/CI-CD-Github-Actions/artifact-backup@main
-      with:
-        artifact_path: ${{ github.event.repository.name }}-${{ inputs.version_number }}.zip
-        release_tag: ${{ inputs.version_number }}
+    - name: Remove unpublished draft release on failure.
+      if: failure()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        VERSION_NUMBER: ${{ inputs.version_number }}
+      run: |
+        if [ "$(gh release view "$VERSION_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+          gh release delete "$VERSION_NUMBER" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+        fi
+
+    - name: Remind to publish the draft release.
+      shell: bash
+      env:
+        VERSION_NUMBER: ${{ inputs.version_number }}
+      run: |
+        echo "::notice::Draft release $VERSION_NUMBER is ready. Review it and publish it manually at https://github.com/$GITHUB_REPOSITORY/releases"
 
     - name: Delete release preparation branch
       if: always()
